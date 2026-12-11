@@ -50,7 +50,9 @@ elastic_parity (Level 4: 批前批后残差对账 / 五态等价验证 / O(N) �
 `tow_registry` 对文件型数据库默认开启 `PRAGMA journal_mode = WAL` 与外键约束。批次提交同时校验：
 - `batch_receipts` 中 `(batch_id, payload_digest)` 的幂等性：摘要一致直接返回缓存回执，摘要冲突抛出 `IdempotencyConflictError`。
 - `model_head` 的原子版本比对 `WHERE recipe_version = ? AND revision = ?`：若并发写入已推进版本号，抛出 `OptimisticLockConflictError`。
-- `shard_ledger` 持久保存每个分片的充分统计量快照；撤回指定分片时，将其标记为 `retracted`，并按剩余 `active` 分片从配方基线确定性重放，生成可审计的新修订检查点。
+- `shard_ledger` 持久保存每个分片的充分统计量快照，物理身份为 `(batch_id, shard_id, cabinet_id)` 三元组（启动时自动把旧版 `(shard_id, batch_id)` 主键库迁移到箱位作用域）。撤回指定分片时必须精确命中「指定批次 + 分片号 + 指定箱位」，同号的别批健康分片与同批同号的兄弟箱位均不受影响；裸 `shard_id` 仅在全局唯一时解析，命中多处即抛出 `ShardScopeAmbiguousError`。
+
+撤回采用「标记 + 重算 + 换头」单事务原子提交：在注册表锁与同一 SQLite 连接内，先把目标行置为 `retracted`，读取提交后剩余 `active` 快照，由编排层基于账本充分统计量按批次顺序从配方基线确定性重放（等价于剔除坏片后重跑，无需回源整轮重算），再以当前修订号做 CAS 更新 `model_head` 并写入不可变检查点，最后一次 `commit`。任一步失败整体 `rollback`，账本与弹力头要么同时生效、要么都不生效。多目标大批撤回共用一次重放；并发撤回在锁内串行，后一个请求看到前一个已提交的撤回集合，最终权重与把全部坏片一次性剔除后的重跑严格一致，耗时与峰值内存不高于逐条原版撤回。
 
 ## 4. 第二阶段演进路线
 

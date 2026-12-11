@@ -45,7 +45,9 @@
 | `model_head` | `recipe_version` | 各代次最新模型权重、偏置与乐观锁 `revision` |
 | `model_checkpoints` | `id` (自增) | 每次提交与回滚的不可变检查点历史 |
 | `batch_receipts` | `batch_id` | 批次幂等回执与规范摘要 `payload_digest` |
-| `shard_ledger` | `(shard_id, batch_id)` | 分片充分统计量及 `active` / `retracted` 状态 |
+| `shard_ledger` | `(batch_id, shard_id, cabinet_id)` | 批次内指定卷曲箱位（`cabinet_id`）的分片充分统计量及 `active` / `retracted` 状态；旧版 `(shard_id, batch_id)` 库在启动时自动迁移并以 `cabinet_id=''` 保留历史行 |
+
+> 分片的物理身份是「批次 + 分片号 + 箱位」三元组。不同批次可能复用同一分片号，同一批次的两个箱位也可能上报同号分片；撤回必须精确命中三元组，裸 `shard_id` 仅在全局唯一时允许使用，否则返回 `ShardScopeAmbiguousError`（HTTP `409 shard_scope_ambiguous`）要求调用方补全 `batch_id` 与 `cabinet_id`。
 
 ## 5. CLI 与 HTTP 接口规范
 
@@ -53,7 +55,8 @@
 
 - `python3 -m acetate_crimp_eq demo [--db PATH]`：执行完整对齐、五态等价校验与幂等重放，输出 JSON。
 - `python3 -m acetate_crimp_eq bench --spindles N --batch-size B [--rounds R]`：输出包含 `throughput_spindles_per_sec`、`p95_ms`、`peak_kb` 与 `five_state_passed` 的 JSON 报告。
-- `python3 -m acetate_crimp_eq fault-replay [--db PATH]`：演练 `1e9 + delta` 大偏移稳定归约、幂等冲突拦截、乐观锁冲突拦截与分片撤回回滚。
+- `python3 -m acetate_crimp_eq fault-replay [--db PATH]`：演练 `1e9 + delta` 大偏移稳定归约、幂等冲突拦截、乐观锁冲突拦截与分片撤回回滚，并内置同号跨批/同批双箱隔离与并发撤回等价演练。
+- `python3 -m acetate_crimp_eq retract --shard SH --batch-id B --cabinet-id C [--reason R] [--db PATH]`：按 `(批次, 分片号, 箱位)` 原子撤回单个故障分片并重算弹力头；`--targets-json '[{"shard_id":...,"batch_id":...,"cabinet_id":...}]'` 可一次原子撤回大批分片（仅重放一轮）。
 - `python3 -m acetate_crimp_eq serve --host HOST --port PORT --db PATH`：启动 HTTP 服务。
 
 ### 5.2 HTTP 端点
@@ -62,7 +65,9 @@
 - `GET /routes` -> `200 OK`，返回端点清单。
 - `POST /acetate/crimp/align` -> 请求体包含 `batch_id`、`readings`、可选 `recipe_version`/`window`/`micro_batch_size`/`expected_revision`/`verify_parity`；正常返回 `200`，摘要冲突或乐观锁冲突返回 `409`。
 - `GET /acetate/registry` -> `200 OK`，返回各工艺头状态、回执总数、活跃/撤回分片数及最近回执。
-- `POST /acetate/shards/retract` -> 请求体包含 `shard_id` 与可选 `reason`；成功返回 `200` 及回滚后头状态，分片不存在返回 `404`。
+- `POST /acetate/shards/retract` -> 请求体包含 `shard_id`，并应携带 `batch_id` 与 `cabinet_id`（箱位；兼容别名 `batch`/`box_id`/`cabinet` 等）与可选 `reason`；也可携带非空 `targets`/`shards` 数组执行批量原子撤回。成功返回 `200` 及回滚后头状态与 `retraction` 记录（含 `batch_id`/`cabinet_id`/`already_retracted`/`previous_revision`/`new_revision`）；精确目标不存在返回 `404 shard_not_found`；裸分片号命中多个批次/箱位返回 `409 shard_scope_ambiguous`；重复撤回同一目标幂等返回 `already_retracted=true` 且不推进修订号。
+- `POST /acetate/shards/retract-batch` -> 请求体包含 `targets`（或 `shards`）目标数组，所有目标在同一个 SQLite 事务内标记撤回并只做一次确定性账本重放，返回 `retractions` 列表、聚合 `retraction` 与最终 `head_state`。
+- 撤回的账本状态翻转与 `model_head` 权重/偏置回滚、检查点写入在同一事务提交：重算失败或 CAS 失败整体回滚，不会出现「账已销、弹力权重没退」。进程内并发撤回经注册表锁串行化，最终权重等价于剔除全部目标坏片后的一次性重跑。
 - `POST /acetate/rules` -> 请求体可包含 `recipe_profile`、`jam_detection`、`fine_denier_tail_policy` 或 `physical_limits`；成功返回 `200`。
 
 ## 6. 契约二期扩展预留

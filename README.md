@@ -24,6 +24,10 @@ PYTHONPATH=src python3 -m acetate_crimp_eq bench --spindles 600 --batch-size 16
 # 运行大偏移数值稳定、幂等冲突、乐观锁与迟到锭位撤回回滚演练
 PYTHONPATH=src python3 -m acetate_crimp_eq fault-replay
 
+# 按「批次 + 分片号 + 箱位」精确撤回（同号别批/同批兄弟箱不受影响，账与权重原子生效）
+PYTHONPATH=src python3 -m acetate_crimp_eq retract --db ./tow_registry.sqlite \
+  --batch-id BATCH-001 --shard SH-07 --cabinet-id CAB-A2 --reason spinneret_blockage
+
 # 启动本机 HTTP 诊断与对齐服务（默认监听 8080）
 PYTHONPATH=src python3 -m acetate_crimp_eq serve --host 127.0.0.1 --port 8080 --db ./tow_registry.sqlite
 ```
@@ -50,7 +54,7 @@ PYTHONPATH=src python3 -m acetate_crimp_eq serve --host 127.0.0.1 --port 8080 --
 - `GET /routes`：列出所有已注册路由。
 - `POST /acetate/crimp/align`：提交卷曲箱微批读数，执行裁剪、裁决、缩放、等价归约与持久化提交。
 - `GET /acetate/registry`：查询各工艺版本当前模型头状态、批次去重计数及分片账本统计。
-- `POST /acetate/shards/retract`：撤回故障或误标锭位分片，并按剩余有效分片确定性重算回滚。
+- `POST /acetate/shards/retract`：按 `batch_id` + `shard_id` + `cabinet_id`（批次/分片号/箱位）精确撤回故障分片，账本标记与弹力权重回滚在同一事务原子生效，并按剩余有效分片确定性重算；支持 `targets` 数组批量原子撤回与 `POST /acetate/shards/retract-batch`。
 - `POST /acetate/rules`：在线注册新工艺缩放配置或调整卷曲箱卡丝/长尾判定阈值。
 
 ## 可选 Docker Compose 启动

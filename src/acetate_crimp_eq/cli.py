@@ -9,6 +9,7 @@ from typing import Sequence
 
 from .http_api import create_server
 from .pipeline import AcetateCrimpPipeline
+from .tow_registry.contracts import ShardNotFoundError, ShardScopeAmbiguousError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,6 +38,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Replay large-offset series, idempotency conflict, optimistic lock, and shard retraction rollback",
     )
     fault_p.add_argument("--db", default=":memory:", help="SQLite registry path (default: :memory:)")
+
+    retract_p = sub.add_parser(
+        "retract",
+        help="Atomically retract a batch/box-scoped faulty shard and roll back elastic weights",
+    )
+    retract_p.add_argument("--db", default=":memory:", help="SQLite registry path (default: :memory:)")
+    retract_p.add_argument("--shard", "--shard-id", dest="shard_id", default=None,
+                           help="Shard number (bare ids must be globally unique)")
+    retract_p.add_argument("--batch-id", "--batch", dest="batch_id", default=None,
+                           help="Owning batch id; required to disambiguate same-number shards")
+    retract_p.add_argument("--cabinet-id", "--cabinet", "--box-id", dest="cabinet_id", default=None,
+                           help="Cabinet/box position (箱位) of the faulty shard")
+    retract_p.add_argument("--reason", default="cli_shard_retraction", help="Retraction reason")
+    retract_p.add_argument(
+        "--targets-json", default=None,
+        help="JSON array of {shard_id,batch_id,cabinet_id} targets for one atomic bulk retraction",
+    )
 
     serve_p = sub.add_parser("serve", help="Start stdlib HTTP API server")
     serve_p.add_argument("--host", default="0.0.0.0", help="Bind host address")
@@ -84,6 +102,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             _emit_json(pipe.run_fault_replay())
             return 0
+        finally:
+            pipe.close()
+
+    if args.command == "retract":
+        pipe = AcetateCrimpPipeline(db_path=args.db, config_dir=args.config_dir)
+        try:
+            if args.targets_json:
+                targets = json.loads(args.targets_json)
+                if not isinstance(targets, list) or not targets:
+                    parser.error("--targets-json must be a non-empty JSON array of targets")
+                outcome = pipe.retract_shards_and_rollback(targets, reason=args.reason)
+            else:
+                if not args.shard_id:
+                    parser.error("retract requires --shard (or --targets-json)")
+                outcome = pipe.retract_shard_and_rollback(
+                    args.shard_id, args.reason, args.batch_id, args.cabinet_id
+                )
+            _emit_json(outcome)
+            return 0
+        except (ShardNotFoundError, ShardScopeAmbiguousError, ValueError, TypeError) as exc:
+            _emit_json({"error": type(exc).__name__, "detail": str(exc)})
+            return 2
         finally:
             pipe.close()
 

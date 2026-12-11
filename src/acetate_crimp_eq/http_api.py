@@ -12,16 +12,18 @@ from acetate_crimp_eq.tow_registry.contracts import (
     IdempotencyConflictError,
     OptimisticLockConflictError,
     ShardNotFoundError,
+    ShardScopeAmbiguousError,
 )
 
-from .pipeline import AcetateCrimpPipeline
+from .pipeline import AcetateCrimpPipeline, coerce_shard_target
 
 ROUTES_MANIFEST: list[dict[str, str]] = [
     {"method": "GET", "path": "/healthz", "summary": "Service and SQLite WAL liveness check"},
     {"method": "GET", "path": "/routes", "summary": "List available HTTP endpoints"},
     {"method": "POST", "path": "/acetate/crimp/align", "summary": "Align and commit crimper spindle micro-batch"},
     {"method": "GET", "path": "/acetate/registry", "summary": "Inspect recipe heads, receipts, and shard ledger"},
-    {"method": "POST", "path": "/acetate/shards/retract", "summary": "Retract faulty cabinet shard and roll back"},
+    {"method": "POST", "path": "/acetate/shards/retract", "summary": "Retract one batch/box-scoped faulty shard and atomically roll back"},
+    {"method": "POST", "path": "/acetate/shards/retract-batch", "summary": "Atomically retract many batch/box-scoped shards with one replay"},
     {"method": "POST", "path": "/acetate/rules", "summary": "Register recipe profile or update cabinet judge bounds"},
 ]
 
@@ -105,8 +107,8 @@ class AcetateRequestHandler(BaseHTTPRequestHandler):
             if route == "/acetate/crimp/align":
                 self._handle_align(body)
                 return
-            if route == "/acetate/shards/retract":
-                self._handle_retract(body)
+            if route == "/acetate/shards/retract" or route == "/acetate/shards/retract-batch":
+                self._handle_retract(body, bulk_route=(route == "/acetate/shards/retract-batch"))
                 return
             if route == "/acetate/rules":
                 self._handle_rules(body)
@@ -116,6 +118,8 @@ class AcetateRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.CONFLICT, {"error": "idempotency_conflict", "detail": str(exc)})
         except OptimisticLockConflictError as exc:
             self._send_json(HTTPStatus.CONFLICT, {"error": "optimistic_lock_conflict", "detail": str(exc)})
+        except ShardScopeAmbiguousError as exc:
+            self._send_json(HTTPStatus.CONFLICT, {"error": "shard_scope_ambiguous", "detail": str(exc)})
         except ShardNotFoundError as exc:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "shard_not_found", "detail": str(exc)})
         except (KeyError, ValueError, TypeError) as exc:
@@ -154,12 +158,49 @@ class AcetateRequestHandler(BaseHTTPRequestHandler):
         )
         self._send_json(HTTPStatus.OK, outcome)
 
-    def _handle_retract(self, body: dict[str, Any]) -> None:
-        shard_id = str(body.get("shard_id", "")).strip()
+    @staticmethod
+    def _text_field(body: dict[str, Any], keys: tuple[str, ...]) -> str:
+        for key in keys:
+            value = body.get(key)
+            if value is not None and str(value).strip():
+                return str(value).strip()
+        return ""
+
+    def _handle_retract(self, body: dict[str, Any], bulk_route: bool = False) -> None:
+        reason = self._text_field(body, ("reason",)) or "api_shard_retraction"
+
+        raw_targets = body.get("targets") or body.get("shards") or body.get("retractions")
+        if isinstance(raw_targets, list) and raw_targets:
+            targets = [coerce_shard_target(item) for item in raw_targets]
+            outcome = self.server.pipeline.retract_shards_and_rollback(targets, reason=reason)
+            self._send_json(HTTPStatus.OK, outcome)
+            return
+
+        target_obj = body.get("target")
+        if isinstance(target_obj, dict):
+            target = coerce_shard_target(target_obj)
+            outcome = self.server.pipeline.retract_shard_and_rollback(
+                shard_id=target.shard_id, reason=reason,
+                batch_id=target.batch_id, cabinet_id=target.cabinet_id,
+            )
+            self._send_json(HTTPStatus.OK, outcome)
+            return
+
+        if bulk_route:
+            raise ValueError("retract-batch requires a non-empty 'targets' (or 'shards') list")
+
+        shard_id = self._text_field(body, ("shard_id", "shard", "shardId", "shard_no"))
         if not shard_id:
-            raise ValueError("shard_id is required")
-        reason = str(body.get("reason", "api_shard_retraction")).strip()
-        outcome = self.server.pipeline.retract_shard_and_rollback(shard_id=shard_id, reason=reason)
+            raise ValueError("shard_id is required (include batch_id and cabinet_id to scope the withdrawal)")
+        batch_id = self._text_field(body, ("batch_id", "batch", "batchId", "batch_no")) or None
+        cabinet_id = self._text_field(
+            body,
+            ("cabinet_id", "cabinet", "cabinetId", "cabinet_code", "cabinet_position",
+             "box_id", "box", "box_position"),
+        ) or None
+        outcome = self.server.pipeline.retract_shard_and_rollback(
+            shard_id=shard_id, reason=reason, batch_id=batch_id, cabinet_id=cabinet_id,
+        )
         self._send_json(HTTPStatus.OK, outcome)
 
     def _handle_rules(self, body: dict[str, Any]) -> None:
