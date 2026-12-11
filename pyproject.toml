@@ -1,0 +1,14 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acetate-crimp-eq"
+version = "0.1.0"
+description = "Cellulose diacetate tow crimping elasticity micro-batch gradient accumulation and permutation-invariant reconciliation"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+acetate-crimp-eq = "acetate_crimp_eq.cli:main"

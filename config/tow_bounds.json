@@ -1,0 +1,28 @@
+{
+  "sentinel_values": [-999.0, -9999.0, 99999.0],
+  "missing_channel_penalty": 0.75,
+  "max_missing_channels": 2,
+  "physical_limits": {
+    "dope_viscosity_pa_s": [5.0, 450.0],
+    "stuffer_back_pressure_kpa": [20.0, 620.0],
+    "steam_chamber_temp_c": [65.0, 165.0],
+    "draw_tension_cn": [1.0, 95.0],
+    "denier_per_filament": [0.8, 12.0],
+    "crimp_freq_per_cm": [3.0, 28.0],
+    "elasticity_target_pct": [15.0, 98.0]
+  },
+  "jam_detection": {
+    "pressure_spike_kpa": 390.0,
+    "tension_spike_cn": 58.0,
+    "residual_sigma_cap": 4.5,
+    "jam_weight_floor": 0.05,
+    "quarantine_pressure_kpa": 520.0
+  },
+  "fine_denier_tail_policy": {
+    "max_denier_per_filament": 2.1,
+    "min_crimp_freq_per_cm": 13.5,
+    "max_steam_temp_c": 138.0,
+    "max_back_pressure_kpa": 360.0,
+    "preserve_min_weight": 0.92
+  }
+}

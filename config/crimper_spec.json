@@ -1,0 +1,61 @@
+{
+  "default_version": "acet-v2.1",
+  "feature_names": [
+    "dope_viscosity_pa_s",
+    "stuffer_back_pressure_kpa",
+    "steam_chamber_temp_c",
+    "draw_tension_cn",
+    "denier_per_filament",
+    "crimp_freq_per_cm"
+  ],
+  "versions": {
+    "acet-v2.1": {
+      "label": "标准二醋片滤嘴丝束工艺 2.1",
+      "center": {
+        "dope_viscosity_pa_s": 52.0,
+        "stuffer_back_pressure_kpa": 185.0,
+        "steam_chamber_temp_c": 108.5,
+        "draw_tension_cn": 14.2,
+        "denier_per_filament": 3.0,
+        "crimp_freq_per_cm": 11.4
+      },
+      "scale": {
+        "dope_viscosity_pa_s": 6.5,
+        "stuffer_back_pressure_kpa": 24.0,
+        "steam_chamber_temp_c": 4.5,
+        "draw_tension_cn": 2.8,
+        "denier_per_filament": 0.65,
+        "crimp_freq_per_cm": 1.8
+      },
+      "learning_rate": 0.12,
+      "ridge_lambda": 0.04,
+      "max_grad_norm": 3.5,
+      "initial_weights": [0.18, 0.32, -0.14, 0.25, -0.22, 0.41],
+      "initial_bias": 48.0
+    },
+    "acet-v2.2": {
+      "label": "超细旦高卷曲丝束工艺 2.2",
+      "center": {
+        "dope_viscosity_pa_s": 58.0,
+        "stuffer_back_pressure_kpa": 205.0,
+        "steam_chamber_temp_c": 111.0,
+        "draw_tension_cn": 12.6,
+        "denier_per_filament": 1.9,
+        "crimp_freq_per_cm": 14.2
+      },
+      "scale": {
+        "dope_viscosity_pa_s": 7.0,
+        "stuffer_back_pressure_kpa": 28.0,
+        "steam_chamber_temp_c": 4.0,
+        "draw_tension_cn": 2.4,
+        "denier_per_filament": 0.45,
+        "crimp_freq_per_cm": 2.1
+      },
+      "learning_rate": 0.10,
+      "ridge_lambda": 0.05,
+      "max_grad_norm": 3.0,
+      "initial_weights": [0.21, 0.29, -0.11, 0.28, -0.30, 0.46],
+      "initial_bias": 52.5
+    }
+  }
+}
